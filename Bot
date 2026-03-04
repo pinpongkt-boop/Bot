@@ -1,0 +1,263 @@
+from iqoptionapi.stable_api import IQ_Option
+import time
+from datetime import datetime
+import builtins
+from colorama import Fore, Style, init
+import os
+import requests 
+import json
+
+init(autoreset=True)
+
+# ✅ 🏆 1️⃣ OVERRIDE PRINT (ระบบเวลาอัตโนมัติ)
+def print_with_time(*args, **kwargs):
+    now = datetime.now().strftime("%H:%M:%S")
+    builtins.print(f"{Style.DIM}[{now}]{Style.RESET_ALL}", *args, **kwargs)
+
+print = print_with_time
+
+# ✅ 🏆 THEME PRO
+PRIMARY, ACCENT, INFO = Fore.RED, Fore.YELLOW, Fore.CYAN
+SUCCESS, DANGER, NEUTRAL = Fore.GREEN, Fore.RED, Fore.WHITE
+DIM, BOLD = Style.DIM, Style.BRIGHT
+
+# ================== LICENSE & LOGO ==================
+LICENSE_URL = "https://raw.githubusercontent.com/pinpongkt-boop/pinpong-license/main/license.json"
+
+def check_license(key):
+    try:
+        response = requests.get(LICENSE_URL)
+        data = response.json()
+        if key not in data: return False, "❌ ไม่พบ License"
+        lic = data[key]
+        if lic["status"] != "active": return False, "❌ License ถูกปิด"
+        return True, f"✅ License {lic['type']} OK"
+    except: return False, "⚠️ ต่อ Server ไม่ได้"
+
+def logo():
+    os.system("cls" if os.name == "nt" else "clear")
+    builtins.print(PRIMARY + BOLD + "╔══════════════════════════════════════════════╗")
+    builtins.print(PRIMARY + BOLD + "║               PINPONG PRO MAX               ║")
+    builtins.print(PRIMARY + BOLD + "╚══════════════════════════════════════════════╝")
+    builtins.print(ACCENT + "          🤖 BOT MASTERPIECE EDITION")
+    builtins.print(NEUTRAL + "──────────────────────────────────────────────\n")
+
+def calculate_ema(data, period):
+    if len(data) < period: return data[-1] if data else 0
+    k = 2 / (period + 1)
+    ema = data[0]
+    for price in data[1:]: ema = price * k + ema * (1 - k)
+    return ema
+
+# ================== START PROGRAM ==================
+logo()
+key = input(NEUTRAL + "🔑 ใส่ License Key: ")
+status, message = check_license(key)
+print(ACCENT + message)
+if not status: exit()
+
+print(NEUTRAL + "─"*46)
+print(ACCENT + "🔐 LOGIN IQ OPTION")
+email, password = input(NEUTRAL + "Email: "), input(NEUTRAL + "Password: ")
+API = IQ_Option(email, password)
+check, reason = API.connect()
+if not check: print(DANGER + "เชื่อมต่อไม่สำเร็จ:", reason); exit()
+
+print(SUCCESS + "✅ เชื่อมต่อสำเร็จ")
+acc = input(ACCENT + "เลือกบัญชี (1=DEMO / 2=REAL): ")
+if acc == "2":
+    API.change_balance("REAL")
+    balance_type = "REAL"
+else:
+    API.change_balance("PRACTICE")
+    balance_type = "DEMO"
+
+time.sleep(1)
+print(SUCCESS + f"✅ บัญชี: {balance_type} | 💰 ยอดเงิน: {round(API.get_balance(),2)}$")
+
+print(NEUTRAL + "─"*46)
+trade_type_input = input(ACCENT + "เลือกการเทรด (1=Binary / 2=Digital): ")
+TRADE_TYPE = "DIGITAL" if trade_type_input == "2" else "BINARY"
+ASSET = input(NEUTRAL + "ใส่คู่เงิน (เช่น EURUSD-OTC): ")
+
+# ✅ 🔎 Market Intelligence Report (Initial)
+print(NEUTRAL + "─"*46)
+print(INFO + "🔎 Market Intelligence Report")
+trend_text = "WAIT"
+try:
+    now_v = time.time()
+    c_5m_v = API.get_candles(ASSET, 300, 50, now_v)
+    cl_5m = [c["close"] for c in c_5m_v]
+    e20, e50 = calculate_ema(cl_5m[-20:], 20), calculate_ema(cl_5m[-50:], 50)
+    # Sideway Filter (Initial)
+    trend_gap = abs(e20 - e50)
+    if trend_gap < 0.00015: trend_text = "SIDEWAY ⚠️"
+    else: trend_text = "UP 🐂" if e20 > e50 else "DOWN 🐻"
+    print(SUCCESS + f"📊 Trend 5M      : {trend_text}")
+except: pass
+
+print(NEUTRAL + "─"*46)
+print(NEUTRAL + "🚀 เลือกโหมดการทำงาน:")
+recommended_mode = "1" if "UP" in trend_text or "DOWN" in trend_text else "2"
+print(SUCCESS + "1 = ⚔️  TREND HUNTER" + ("  ⭐ RECOMMENDED" if recommended_mode=="1" else ""))
+print(INFO +    "2 = 🎯  SNIPER MODE" + ("  ⭐ RECOMMENDED" if recommended_mode=="2" else ""))
+print(ACCENT +  "3 = 🛡️  RECOVERY ENGINE")
+
+system = input(ACCENT + "\n👉 เลือกโหมดที่จะรัน (1, 2, 3): ")
+
+start_money = float(input(NEUTRAL + "เงินเริ่ม: "))
+stop_profit = float(input(NEUTRAL + "เป้าหมายรวม: "))
+stop_loss = float(input(DANGER + "🛑 ขาดทุนสูงสุด: "))
+money = start_money
+
+if system == "3":
+    target_per_round = start_money 
+    max_step = int(input(NEUTRAL + "🛡️ ทบสูงสุดกี่ไม้: "))
+    money, step, total_loss_cycle, loss_streak = 0, 1, 0, 0
+
+print(SUCCESS + "\n🚀 ระบบเริ่มทำงานแล้ว...")
+time.sleep(1)
+
+# ✅ ตัวแปรเตรียมพร้อมก่อนเข้า LOOP
+win_count, loss_count, last_candle_time, dot_cycle, profit_rate, total_trade, total_profit = 0, 0, None, 0, 0.0, 0, 0
+last_wait_print, last_5m_candle_time, market_direction = time.time(), None, "WAIT"
+
+# ================== LOOP การเทรด ==================
+while True:
+    if total_profit >= stop_profit:
+        print(SUCCESS + BOLD + f"\n🏆 บรรลุเป้ากำไรรวม {stop_profit}$ หยุดระบบ!"); break
+    
+    if total_profit <= -stop_loss:
+        print(DANGER + BOLD + f"\n🛑 ถึงจุด Stop Loss {-stop_loss}$ หยุดระบบ!"); break
+
+    try:
+        now = time.time()
+        try:
+            if TRADE_TYPE == "DIGITAL": profit_rate = API.get_digital_payout(ASSET) / 100
+            else: profit_rate = API.get_all_profit()[ASSET]["turbo"]
+        except: profit_rate = 0.85
+
+        if profit_rate >= 0.84:
+            # ✅ 🔥 🏆 สมองส่วน 5M (อัปเกรดระบบ SIDEWAY & NOTIFICATION)
+            c_5m = API.get_candles(ASSET, 300, 50, now)
+            curr_5m_time = c_5m[-1]["from"]
+            if curr_5m_time != last_5m_candle_time:
+                last_5m_candle_time = curr_5m_time
+                cl_5m = [c["close"] for c in c_5m]
+                e20, e50 = calculate_ema(cl_5m[-20:], 20), calculate_ema(cl_5m[-50:], 50)
+                
+                # ✅ ใส่ตัวกรอง Sideway แบบปลอดภัย
+                trend_gap = abs(e20 - e50)
+                if trend_gap < 0.00015:
+                    market_direction = "SIDEWAY ⚠️"
+                else:
+                    market_direction = "UP 🐂" if e20 > e50 else "DOWN 🐻"
+
+                # 🧠 แจ้งเตือน 5M Updated (แสดงเฉพาะเมื่อแท่งใหม่มา)
+                trend_strength = abs(e20 - e50)
+                strength_text = "STRONG 🔥" if trend_strength > 0.0005 else \
+                                "MEDIUM ⚡" if trend_strength > 0.0002 else \
+                                "WEAK 💤"
+
+                builtins.print("\n" + Fore.BLUE + "════════════════════════════════════")
+                builtins.print(Fore.CYAN + f"🔄 5M Trend Updated")
+                builtins.print(Fore.YELLOW + f"📊 Direction : {market_direction}")
+                builtins.print(Fore.WHITE + f"📈 Strength  : {strength_text}")
+                builtins.print(Fore.BLUE + "════════════════════════════════════\n")
+
+            # Brain 2: 1M Sniper
+            c_1m = API.get_candles(ASSET, 60, 100, now)
+            last_candle = c_1m[-1]
+            price, open_price, c_time = last_candle["close"], last_candle["open"], last_candle["from"]
+            cl_1m = [c["close"] for c in c_1m]
+            e5, e10 = calculate_ema(cl_1m[-5:], 5), calculate_ema(cl_1m[-10:], 10)
+            sec_now = int(time.time()) % 60
+
+            signal = None
+            if sec_now <= 30:
+                # บอทจะไม่เข้าถ้าเป็น SIDEWAY
+                if "UP" in market_direction and e5 > e10 and price < open_price: signal = "call"
+                elif "DOWN" in market_direction and e5 < e10 and price > open_price: signal = "put"
+
+            if signal and c_time != last_candle_time:
+                print("\n")
+                last_candle_time = c_time
+                if system == "3": money = (total_loss_cycle + target_per_round) / profit_rate
+                
+                print(BOLD + SUCCESS + f"┌─ ENTRY EXECUTED ─────────────────────────")
+                print(INFO + f"│ Side: {signal.upper()} ({TRADE_TYPE}) | Amt: {round(money,2)}$")
+                print(BOLD + SUCCESS + "└────────────────────────────────────────────")
+                
+                if TRADE_TYPE == "DIGITAL": status, order_id = API.buy_digital_spot(ASSET, round(money, 2), signal, 1)
+                else: status, order_id = API.buy(round(money, 2), ASSET, signal, 1)
+                    
+                if not status or order_id is None: continue
+                
+                # ระบบรอผลแบบ Robust Hunter (Timestamp & Clean)
+                print(INFO + "⏳ กำลังรอผลการเทรด...")
+                start_timeout, current_res_raw = time.time(), None
+                while True:
+                    if TRADE_TYPE == "DIGITAL":
+                        check_s, check_p = API.check_win_digital_v2(order_id)
+                        if check_s is True: current_res_raw = check_p; break
+                    else:
+                        check_s, check_p = API.check_win_v4(order_id)
+                        if check_s is not None: current_res_raw = check_p; break
+                    
+                    if int(time.time() - start_timeout) >= 75: current_res_raw = -money; break
+                    now_txt = datetime.now().strftime("%H:%M:%S")
+                    builtins.print(DIM + f"\r[{now_txt}] ⌛ รอผลการเทรด...     ", end="", flush=True)
+                    time.sleep(1)
+
+                builtins.print("\r" + " " * 120, end="\r")
+
+                # Safe-Calculation กันพัง
+                if current_res_raw is None: current_result = -money
+                elif isinstance(current_res_raw, (int, float)): current_result = float(current_res_raw)
+                else:
+                    try: current_result = float(current_res_raw)
+                    except: current_result = -money
+
+                total_trade += 1; total_profit += current_result
+                if current_result > 0: win_count += 1
+                else: loss_count += 1
+                
+                # FULL PRO RESULT PANEL
+                confidence = abs(e5 - e10) / price * 100 if price != 0 else 0
+                wr_panel = round((win_count / total_trade) * 100, 2) if total_trade > 0 else 0
+                res_text = "WIN" if current_result > 0 else "LOSS"
+                res_icon = "✅" if current_result > 0 else "❌"
+                color_panel = Fore.GREEN if current_result > 0 else Fore.RED
+
+                builtins.print("\n" + Fore.MAGENTA + "━" * 60)
+                builtins.print(Fore.CYAN + f"📊 ตลาด 5M: {market_direction} | 🎯 มั่นใจ: {round(confidence,2)}%")
+                builtins.print(color_panel + f"RESULT : {res_text} {res_icon}  |  Entry: {round(money,2)}$")
+                builtins.print(Fore.YELLOW + f"P/L : {round(current_result,2)}$   |   กำไรรวม : {round(total_profit,2)}$")
+                builtins.print(Fore.WHITE + f"เทรด : {total_trade}  |  ✅ Win: {win_count}  |  ❌ Loss: {loss_count}")
+                builtins.print(Fore.CYAN + f"Winrate : {wr_panel}%")
+                builtins.print(Fore.MAGENTA + "━" * 60 + "\n")
+
+                if system == "3":
+                    if current_result < 0:
+                        loss_streak += 1; total_loss_cycle += abs(current_result); step += 1
+                        if loss_streak >= max_step: print(DANGER + "\n🛑 แพ้ติดกันครบ หยุด!"); break
+                    else: loss_streak, step, total_loss_cycle = 0, 1, 0
+                elif system == "2": money = money + current_result if current_result > 0 else start_money
+                elif system == "1": money = start_money
+
+        # ✅ 🔥 DASHBOARD STATUS BAR (อัปเดตตลาดแบบ Real-time)
+        if time.time() - last_wait_print >= 3:
+            dot_cycle = (dot_cycle % 3) + 1
+            dots = "." * dot_cycle
+            # อัปเดต st_text ให้โชว์ SIDEWAY ⚠️ อัตโนมัติ
+            st_text = f"ตลาด {market_direction}" if profit_rate >= 0.84 else "Payout ต่ำ"
+            now_txt = datetime.now().strftime("%H:%M:%S")
+            builtins.print(
+                DIM + f"\r[{now_txt}] ⏳ {ASSET} | {balance_type} | "
+                f"WR:{win_count}/{total_trade} | "
+                f"P/L:{round(total_profit,2)}$ | {st_text} {dots}     ",
+                end="", flush=True
+            )
+            last_wait_print = time.time()
+
+    except: time.sleep(1)
